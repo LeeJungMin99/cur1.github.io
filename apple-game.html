@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>사과 받기 게임</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: "Noto Sans KR", system-ui, sans-serif;
+      background: linear-gradient(180deg, #87ceeb 0%, #b8e0d2 45%, #c8e6c9 100%);
+      padding: 1rem;
+      touch-action: none;
+    }
+
+    h1 {
+      font-size: 1.35rem;
+      color: #1b4332;
+      margin-bottom: 0.35rem;
+      text-align: center;
+    }
+
+    .sub {
+      font-size: 0.8rem;
+      color: #2d6a4f;
+      margin-bottom: 0.75rem;
+      text-align: center;
+    }
+
+    .hud {
+      display: flex;
+      gap: 1.5rem;
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: #1b4332;
+      margin-bottom: 0.5rem;
+    }
+
+    .wrap {
+      position: relative;
+      border-radius: 12px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+      overflow: hidden;
+      background: #7cb342;
+    }
+
+    canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(27, 67, 50, 0.72);
+      color: #fff;
+      text-align: center;
+      padding: 1.5rem;
+    }
+
+    .overlay h2 {
+      font-size: 1.4rem;
+      margin-bottom: 0.5rem;
+    }
+
+    .overlay p {
+      font-size: 0.9rem;
+      opacity: 0.9;
+      margin-bottom: 1rem;
+      line-height: 1.5;
+    }
+
+    .btn {
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 700;
+      padding: 0.65rem 1.5rem;
+      border: none;
+      border-radius: 8px;
+      background: #ff6b6b;
+      color: #fff;
+      cursor: pointer;
+    }
+
+    .btn:hover,
+    .btn:focus-visible {
+      background: #ee5a5a;
+      outline: 2px solid #fff;
+      outline-offset: 2px;
+    }
+
+    .hidden {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>사과 받기</h1>
+  <p class="sub">떨어지는 사과를 바구니로 받으세요 · ← → 또는 마우스/터치</p>
+  <div class="hud" aria-live="polite">
+    <span>점수: <strong id="score">0</strong></span>
+    <span>하트: <strong id="lives">3</strong></span>
+  </div>
+  <div class="wrap" id="wrap">
+    <canvas id="c" width="480" height="600"></canvas>
+    <div class="overlay" id="startOverlay">
+      <h2>시작</h2>
+      <p>사과는 빨라집니다. 바닥에 떨어지면 하트가 깎여요.</p>
+      <button type="button" class="btn" id="startBtn">게임 시작</button>
+    </div>
+    <div class="overlay hidden" id="overOverlay">
+      <h2>게임 오버</h2>
+      <p>최종 점수: <strong id="finalScore">0</strong></p>
+      <button type="button" class="btn" id="retryBtn">다시 하기</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById("c");
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width;
+      const H = canvas.height;
+
+      const scoreEl = document.getElementById("score");
+      const livesEl = document.getElementById("lives");
+      const startOverlay = document.getElementById("startOverlay");
+      const overOverlay = document.getElementById("overOverlay");
+      const finalScoreEl = document.getElementById("finalScore");
+      const startBtn = document.getElementById("startBtn");
+      const retryBtn = document.getElementById("retryBtn");
+      const wrap = document.getElementById("wrap");
+
+      const basket = {
+        w: 100,
+        h: 28,
+        y: H - 48,
+        x: W / 2 - 50,
+        speed: 0,
+      };
+
+      let apples = [];
+      let score = 0;
+      let lives = 3;
+      let running = false;
+      let raf = 0;
+      let last = 0;
+      let spawnAcc = 0;
+      const baseSpawn = 1.1;
+
+      function rand(min, max) {
+        return min + Math.random() * (max - min);
+      }
+
+      function drawSkyAndGrass() {
+        const g = ctx.createLinearGradient(0, 0, 0, H);
+        g.addColorStop(0, "#87ceeb");
+        g.addColorStop(0.55, "#b5e4d8");
+        g.addColorStop(1, "#8bc34a");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = "rgba(76, 175, 80, 0.25)";
+        ctx.fillRect(0, H - 70, W, 70);
+      }
+
+      function drawApple(ax, ay, r) {
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.beginPath();
+        ctx.fillStyle = "#d32f2f";
+        ctx.ellipse(0, 0, r * 0.85, r, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.fillStyle = "#43a047";
+        ctx.ellipse(r * 0.15, -r * 0.7, r * 0.35, r * 0.25, -0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.strokeStyle = "#5d4037";
+        ctx.lineWidth = 2;
+        ctx.moveTo(0, -r * 0.85);
+        ctx.lineTo(2, -r * 1.1);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(255,255,255,0.25)";
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.2, -r * 0.1, r * 0.2, r * 0.12, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawBasket() {
+        const { x, y, w, h } = basket;
+        ctx.save();
+        ctx.fillStyle = "#8d6e63";
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + w, y);
+        ctx.lineTo(x + w * 0.9, y + h);
+        ctx.lineTo(x + w * 0.1, y + h);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#5d4037";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(0,0,0,0.2)";
+        ctx.beginPath();
+        ctx.moveTo(x + 10, y + 6);
+        ctx.lineTo(x + w - 10, y + 6);
+        ctx.moveTo(x + 14, y + 14);
+        ctx.lineTo(x + w - 14, y + 14);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function spawnApple() {
+        const r = rand(12, 18);
+        apples.push({
+          x: rand(r + 10, W - r - 10),
+          y: -r - 4,
+          r,
+          vy: rand(1.2, 2) + Math.min(2.2, score * 0.018),
+        });
+      }
+
+      function update(dt) {
+        spawnAcc += dt;
+        const interval = Math.max(0.35, baseSpawn - Math.min(0.65, score * 0.012));
+        while (spawnAcc >= interval) {
+          spawnAcc -= interval;
+          spawnApple();
+        }
+
+        const kbd = 4.2;
+        if (keys.left) basket.x -= kbd;
+        if (keys.right) basket.x += kbd;
+        basket.x = Math.max(0, Math.min(W - basket.w, basket.x));
+
+        for (let i = apples.length - 1; i >= 0; i--) {
+          if (!running) break;
+          const a = apples[i];
+          a.y += a.vy * 60 * dt;
+          if (a.y - a.r > H) {
+            apples.splice(i, 1);
+            lives -= 1;
+            livesEl.textContent = String(lives);
+            if (lives <= 0) {
+              endGame();
+              break;
+            }
+            continue;
+          }
+          if (
+            a.y + a.r >= basket.y &&
+            a.y - a.r < basket.y + basket.h &&
+            a.x > basket.x - a.r * 0.2 &&
+            a.x < basket.x + basket.w + a.r * 0.2
+          ) {
+            apples.splice(i, 1);
+            score += 1;
+            scoreEl.textContent = String(score);
+          }
+        }
+      }
+
+      function render() {
+        drawSkyAndGrass();
+        for (const a of apples) {
+          drawApple(a.x, a.y, a.r);
+        }
+        drawBasket();
+      }
+
+      const keys = { left: false, right: false };
+
+      function frame(ts) {
+        if (!last) last = ts;
+        const dt = Math.min(0.05, (ts - last) / 1000);
+        last = ts;
+        update(dt);
+        render();
+        if (!running) return;
+        raf = requestAnimationFrame(frame);
+      }
+
+      function startGame() {
+        apples = [];
+        score = 0;
+        lives = 3;
+        scoreEl.textContent = "0";
+        livesEl.textContent = "3";
+        basket.x = W / 2 - basket.w / 2;
+        last = 0;
+        spawnAcc = 0;
+        running = true;
+        startOverlay.classList.add("hidden");
+        overOverlay.classList.add("hidden");
+        raf = requestAnimationFrame(frame);
+      }
+
+      function endGame() {
+        running = false;
+        finalScoreEl.textContent = String(score);
+        overOverlay.classList.remove("hidden");
+      }
+
+      startBtn.addEventListener("click", startGame);
+      retryBtn.addEventListener("click", startGame);
+
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "ArrowLeft" || e.code === "KeyA") {
+          keys.left = true;
+          e.preventDefault();
+        }
+        if (e.code === "ArrowRight" || e.code === "KeyD") {
+          keys.right = true;
+          e.preventDefault();
+        }
+      });
+      window.addEventListener("keyup", (e) => {
+        if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = false;
+        if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = false;
+      });
+
+      function pointerToCanvasX(clientX) {
+        const r = canvas.getBoundingClientRect();
+        const scaleX = W / r.width;
+        return (clientX - r.left) * scaleX;
+      }
+
+      function onPointer(e) {
+        if (!running) return;
+        const x = pointerToCanvasX(e.clientX);
+        basket.x = x - basket.w / 2;
+        basket.x = Math.max(0, Math.min(W - basket.w, basket.x));
+      }
+      wrap.addEventListener("pointerdown", (e) => {
+        onPointer(e);
+        try {
+          wrap.setPointerCapture(e.pointerId);
+        } catch (_) {}
+      });
+      wrap.addEventListener("pointermove", (e) => {
+        if (running) onPointer(e);
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>
